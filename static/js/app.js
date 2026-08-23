@@ -6,7 +6,6 @@ document.addEventListener("DOMContentLoaded", async () => {
   // Initialize Database
   try {
     await db.init();
-    await db.seedDemoData(); // Pre-fill demo games if empty
   } catch (err) {
     console.error("Failed to initialize IndexedDB:", err);
     showToast("Error initializing storage", "error");
@@ -60,6 +59,8 @@ document.addEventListener("DOMContentLoaded", async () => {
   const btnCloseHistoryModal = document.getElementById("btnCloseHistoryModal");
   const historyGameTitle = document.getElementById("historyGameTitle");
   const historyCanvas = document.getElementById("historyCanvas");
+  const historyEmptyState = document.getElementById("historyEmptyState");
+  const historyChartWrap = document.getElementById("historyChartWrap");
 
   // Toast Container
   const toastContainer = document.getElementById("toastContainer");
@@ -155,11 +156,30 @@ document.addEventListener("DOMContentLoaded", async () => {
         if (res.ok) {
           const updated = await res.json();
           if (updated.price !== null) {
+            const previousPrice = game.current_price;
             game.current_price = updated.price;
             game.original_price = updated.original_price;
             game.discount = updated.discount;
             await db.updateGame(game);
             await db.logPriceHistory(game.appid, updated.price, updated.original_price, updated.discount);
+            if (previousPrice !== null && updated.price < previousPrice) {
+              try {
+                await fetch("/api/notifications/price-drop", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({
+                    game_name: game.name,
+                    appid: game.appid,
+                    old_price: previousPrice,
+                    new_price: updated.price,
+                    currency: game.currency,
+                    game_url: game.url
+                  })
+                });
+              } catch (notificationError) {
+                console.error(`Failed to send price-drop notification for ${game.appid}:`, notificationError);
+              }
+            }
             updatedCount++;
           }
         }
@@ -169,7 +189,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
 
     btnRefreshAll.disabled = false;
-    btnRefreshAll.innerHTML = `<span class="icon">↻</span> Refresh All`;
+    btnRefreshAll.textContent = "Refresh All";
     showToast(`Successfully refreshed prices for ${updatedCount} games!`, "success");
     await loadAndRenderGames();
   });
@@ -307,7 +327,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         <img src="${game.image}" alt="${escapeHtml(game.name)}" onerror="this.src='https://via.placeholder.com/280x140?text=No+Cover'"/>
         ${game.discount > 0 ? `<div class="badge-discount">-${game.discount}%</div>` : ""}
         <div class="badge-status ${isTargetMet ? "met" : "tracking"}">
-          ${isTargetMet ? "🎯 Target Met!" : "Tracking"}
+          ${isTargetMet ? "Target Met" : "Tracking"}
         </div>
       </div>
       <div class="game-body">
@@ -333,13 +353,13 @@ document.addEventListener("DOMContentLoaded", async () => {
 
         <div class="game-card-footer">
           <button class="btn btn-secondary btn-icon btn-history" title="Price History" style="flex:1;">
-            📈 History
+            History
           </button>
           <button class="btn btn-secondary btn-icon btn-edit-target" title="Edit Target">
             ✏️
           </button>
           <button class="btn btn-danger-outline btn-icon btn-remove" title="Remove Game">
-            🗑️
+            Remove
           </button>
         </div>
       </div>
@@ -452,14 +472,24 @@ document.addEventListener("DOMContentLoaded", async () => {
 
     const historyData = await db.getPriceHistory(game.appid);
     
-    const labels = historyData.map(h => new Date(h.timestamp).toLocaleDateString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }));
-    const prices = historyData.map(h => h.price);
-
-    const ctx = historyCanvas.getContext("2d");
-
     if (historyChartInstance) {
       historyChartInstance.destroy();
+      historyChartInstance = null;
     }
+
+    const observations = historyData.filter(record => Number.isFinite(Number(record.price)));
+    if (observations.length === 0) {
+      historyChartWrap.hidden = true;
+      historyEmptyState.hidden = false;
+      return;
+    }
+
+    historyChartWrap.hidden = false;
+    historyEmptyState.hidden = true;
+
+    const labels = observations.map(h => new Date(h.timestamp).toLocaleDateString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }));
+    const prices = observations.map(h => Number(h.price));
+    const ctx = historyCanvas.getContext("2d");
 
     const gradient = ctx.createLinearGradient(0, 0, 0, 300);
     gradient.addColorStop(0, 'rgba(102, 192, 244, 0.4)');
@@ -540,11 +570,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     const toast = document.createElement("div");
     toast.className = `toast ${type}`;
     
-    let icon = "ℹ️";
-    if (type === "success") icon = "✅";
-    if (type === "error") icon = "⚠️";
-
-    toast.innerHTML = `<span>${icon}</span><span>${escapeHtml(message)}</span>`;
+    toast.innerHTML = `<span>${escapeHtml(message)}</span>`;
     toastContainer.appendChild(toast);
 
     setTimeout(() => toast.classList.add("show"), 10);

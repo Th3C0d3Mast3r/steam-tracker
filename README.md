@@ -1,2 +1,88 @@
-# steam-tracker
-A WebApp that will be checking out the Game Prices on Steam, and ALERTING when price drops
+# Steam Tracker
+
+Steam Tracker checks current Steam store prices, lets you save games with a target price, records observed prices, and displays price history. It is a FastAPI backend with a static browser frontend.
+
+## Current version: v1.0.1
+
+v1.0.1 is a local, single-user release:
+
+- Games and price history are stored in the browser's IndexedDB database.
+- Steam search and current-price requests are made through the local FastAPI server.
+- The price graph contains only observations recorded when a game is added or refreshed; it does not invent historical values.
+- `Refresh All` checks every tracked game and records the returned Steam price.
+- Export and import provide a JSON backup of locally stored games and history.
+- Optional Telegram notification support sends a message when a refresh finds a lower price.
+
+Because the data belongs to one browser, the app does not monitor prices while that browser is closed. Telegram notifications in v1.0.1 are therefore triggered by `Refresh All`, not by an always-running online monitor.
+
+## Requirements
+
+- Python 3.10 or newer
+- A network connection to Steam when searching or refreshing prices
+
+## Run locally
+
+From the repository directory, create and activate a virtual environment, install dependencies, and start Uvicorn:
+
+### Windows PowerShell
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+python -m uvicorn app:app --reload
+```
+
+### macOS or Linux
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python -m uvicorn app:app --reload
+```
+
+Open http://127.0.0.1:8000 in a browser. The API documentation is available at http://127.0.0.1:8000/docs, and the health check is at http://127.0.0.1:8000/api/health.
+
+## Telegram alerts in v1.0.1
+
+Telegram is optional. To configure it:
+
+1. Create a bot with `@BotFather` in Telegram and copy the bot token.
+2. Send the bot a message.
+3. Open `https://api.telegram.org/bot<YOUR_TOKEN>/getUpdates` and find the message's `chat.id`.
+4. Set both values before starting the server.
+
+```powershell
+$env:TELEGRAM_BOT_TOKEN = "your-bot-token"
+$env:TELEGRAM_CHAT_ID = "your-chat-id"
+python -m uvicorn app:app --reload
+```
+
+Keep the token private. The browser never needs to receive it. After configuration, use `Refresh All`; a notification is sent only when the newly fetched price is lower than the previously stored price.
+
+## Project layout
+
+```text
+app.py                 FastAPI application and API routes
+backend/steam.py      Steam store requests
+backend/parser.py     Steam search-result parsing
+backend/models.py     Data models
+backend/notifications.py Telegram notification client
+static/               Browser frontend, CSS, JavaScript, and IndexedDB layer
+test_steam.py         Manual Steam search smoke script
+```
+
+## Making it public: planned v1.1.0
+
+Do not deploy v1.0.1 unchanged as a shared public service. Its IndexedDB storage means each visitor sees a separate private list, and the server cannot check prices for users who are offline.
+
+The planned v1.1.0 should make tracking available to any person through Telegram. The required changes are documented in [CHANGELOG.md](CHANGELOG.md), but are not implemented in this release. At a high level, v1.1.0 needs:
+
+- User identity and authentication, such as Telegram Login or a secure account-linking flow.
+- Server-side database storage for users, tracked games, target prices, price observations, and notification history.
+- A background scheduler or worker that polls Steam independently of browser sessions.
+- Per-user Telegram chat IDs and encrypted or securely managed bot configuration; never store secrets in frontend code.
+- Deduplicated alerts, retry handling, rate limits, and protection against Steam/API failures.
+- Production deployment with HTTPS, environment or secret-manager configuration, database backups, logging, monitoring, and a health check.
+- Frontend API changes to load and modify the authenticated user's server-side data instead of IndexedDB.

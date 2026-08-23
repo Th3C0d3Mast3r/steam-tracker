@@ -108,18 +108,6 @@ header {
   text-decoration: none;
 }
 
-.logo-icon {
-  width: 38px;
-  height: 38px;
-  background: linear-gradient(135deg, var(--accent-cyan), #1b2838);
-  border-radius: var(--radius-sm);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  box-shadow: var(--shadow-glow);
-  font-size: 1.3rem;
-}
-
 .header-actions {
   display: flex;
   align-items: center;
@@ -217,28 +205,6 @@ header {
 .stat-card:hover {
   border-color: var(--border-highlight);
   transform: translateY(-2px);
-}
-
-.stat-icon {
-  width: 48px;
-  height: 48px;
-  border-radius: var(--radius-sm);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 1.4rem;
-  background: rgba(102, 192, 244, 0.1);
-  color: var(--accent-cyan);
-}
-
-.stat-icon.green {
-  background: var(--sale-bg);
-  color: var(--sale-green-bright);
-}
-
-.stat-icon.amber {
-  background: rgba(245, 158, 11, 0.1);
-  color: var(--warning);
 }
 
 .stat-info h4 {
@@ -489,12 +455,6 @@ header {
   margin: 40px 0;
 }
 
-.empty-icon {
-  font-size: 3.5rem;
-  color: var(--text-dim);
-  margin-bottom: 16px;
-}
-
 .empty-state h3 {
   font-size: 1.3rem;
   color: #fff;
@@ -598,15 +558,6 @@ header {
   color: #fff;
 }
 
-.search-icon-inside {
-  position: absolute;
-  left: 16px;
-  top: 50%;
-  transform: translateY(-50%);
-  color: var(--text-muted);
-  font-size: 1.1rem;
-}
-
 .search-results-list {
   display: flex;
   flex-direction: column;
@@ -680,6 +631,22 @@ header {
 .form-control:focus {
   outline: none;
   border-color: var(--accent-cyan);
+}
+
+.history-empty-state {
+  min-height: 350px;
+  display: grid;
+  place-items: center;
+  padding: 32px;
+  color: var(--text-muted);
+  text-align: center;
+  border: 1px dashed var(--border-color);
+  border-radius: var(--radius-sm);
+}
+
+.history-empty-state[hidden],
+#historyChartWrap[hidden] {
+  display: none;
 }
 
 /* Toast Notifications */

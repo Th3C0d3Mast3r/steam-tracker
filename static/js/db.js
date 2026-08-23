@@ -237,61 +237,6 @@ class SteamTrackerDB {
     });
   }
 
-  async seedDemoData() {
-    const existing = await this.getAllGames();
-    if (existing.length > 0) return;
-
-    const demoGames = [
-      {
-        appid: 1174180,
-        name: "Red Dead Redemption 2",
-        url: "https://store.steampowered.com/app/1174180/Red_Dead_Redemption_2/",
-        image: "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/1174180/header.jpg",
-        target_price: 1500,
-        current_price: 1319,
-        original_price: 3999,
-        discount: 67,
-        currency: "INR",
-        release_date: "5 Dec, 2019",
-        review_summary: "Overwhelmingly Positive"
-      },
-      {
-        appid: 292030,
-        name: "The Witcher 3: Wild Hunt",
-        url: "https://store.steampowered.com/app/292030/The_Witcher_3_Wild_Hunt/",
-        image: "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/292030/header.jpg",
-        target_price: 500,
-        current_price: 449,
-        original_price: 1799,
-        discount: 75,
-        currency: "INR",
-        release_date: "18 May, 2015",
-        review_summary: "Overwhelmingly Positive"
-      },
-      {
-        appid: 1091500,
-        name: "Cyberpunk 2077",
-        url: "https://store.steampowered.com/app/1091500/Cyberpunk_2077/",
-        image: "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/1091500/header.jpg",
-        target_price: 1800,
-        current_price: 1499,
-        original_price: 2999,
-        discount: 50,
-        currency: "INR",
-        release_date: "9 Dec, 2020",
-        review_summary: "Very Positive"
-      }
-    ];
-
-    for (const g of demoGames) {
-      await this.addGame(g, g.target_price);
-      // add a couple historical data points for demo chart richness
-      const past1 = new Date(Date.now() - 30 * 86400000).toISOString();
-      const past2 = new Date(Date.now() - 15 * 86400000).toISOString();
-      await this.logPriceHistory(g.appid, g.original_price, g.original_price, 0);
-      await this.logPriceHistory(g.appid, g.current_price, g.original_price, g.discount);
-    }
-  }
 }
 
 const db = new SteamTrackerDB();

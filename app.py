@@ -3,8 +3,19 @@ from fastapi import FastAPI, Query, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
 
+from backend.notifications import send_telegram_price_drop
 from backend.steam import search_game, get_game_details
+
+
+class PriceDropNotification(BaseModel):
+    game_name: str = Field(min_length=1, max_length=200)
+    appid: int = Field(gt=0)
+    old_price: float = Field(ge=0)
+    new_price: float = Field(ge=0)
+    currency: str = Field(min_length=1, max_length=10)
+    game_url: str = Field(min_length=1, max_length=500)
 
 app = FastAPI(
     title="Steam Tracker API",
@@ -51,6 +62,25 @@ def api_get_game_details(
         raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to fetch game details: {str(e)}")
+
+
+@app.post("/api/notifications/price-drop")
+def notify_price_drop(notification: PriceDropNotification):
+    if notification.new_price >= notification.old_price:
+        return {"sent": False, "reason": "price_not_lower"}
+
+    try:
+        sent = send_telegram_price_drop(
+            game_name=notification.game_name,
+            appid=notification.appid,
+            old_price=notification.old_price,
+            new_price=notification.new_price,
+            currency=notification.currency,
+            game_url=notification.game_url,
+        )
+        return {"sent": sent, "reason": "telegram_not_configured" if not sent else None}
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Failed to send Telegram notification: {str(e)}")
 
 # Mount static files directory
 static_dir = os.path.join(os.path.dirname(__file__), "static")
