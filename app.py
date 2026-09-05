@@ -93,3 +93,7 @@ def read_root():
     if os.path.exists(index_path):
         return FileResponse(index_path)
     return {"message": "Steam Tracker API is running. Frontend static/index.html not found."}
+
+
+if os.path.exists(static_dir):
+    app.mount("/", StaticFiles(directory=static_dir), name="frontend")

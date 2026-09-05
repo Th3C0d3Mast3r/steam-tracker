@@ -86,3 +86,24 @@ The planned v1.1.0 should make tracking available to any person through Telegram
 - Deduplicated alerts, retry handling, rate limits, and protection against Steam/API failures.
 - Production deployment with HTTPS, environment or secret-manager configuration, database backups, logging, monitoring, and a health check.
 - Frontend API changes to load and modify the authenticated user's server-side data instead of IndexedDB.
+
+## Browser extension prototype
+
+The repository also contains a Manifest V3 extension prototype. Clicking the Steam Tracker toolbar icon opens the existing dashboard as an extension popup. It keeps tracked games in IndexedDB, mirrors them to `chrome.storage.local`, and checks prices in a background service worker every 60 minutes. A real price decrease creates a browser notification.
+
+The prototype currently expects the local FastAPI server to be running because it uses `http://127.0.0.1:8000` for Steam requests:
+
+```powershell
+python -m uvicorn app:app --reload
+```
+
+To load it in Chrome or Edge:
+
+1. Open `chrome://extensions` or `edge://extensions`.
+2. Enable **Developer mode**.
+3. Choose **Load unpacked**.
+4. Select the repository folder containing `manifest.json`.
+5. Select the repository's `static` folder, not the repository root.
+6. Click the Steam Tracker extension icon and add a game.
+
+The extension prototype is intended for local development. A public release needs a hosted HTTPS API, authentication, server-side user data, a background polling service, and per-user Telegram integration as described above and in [CHANGELOG.md](CHANGELOG.md).

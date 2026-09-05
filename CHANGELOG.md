@@ -1,8 +1,16 @@
 # Changelog
 
-## [1.1.0] - Planned: public Telegram tracking
+## [1.1.0] - In progress: browser extension and public Telegram tracking
 
-This release is planned to let multiple people track Steam games and receive Telegram alerts even when their browser is closed. The changes below are requirements for that release and are not implemented yet.
+The final v1.1.0 release is intended to let multiple people track Steam games and receive Telegram alerts even when their browser is closed. The browser extension prototype is now started, but the public multi-user service changes below are not implemented yet.
+
+### Implemented in the extension prototype
+
+- Added a Manifest V3 package using the existing dashboard as a click-opened extension popup.
+- Added a background service worker with a 60-minute price refresh alarm.
+- Added browser notifications for genuine price decreases.
+- Mirrored tracked games into `chrome.storage.local` so the worker can refresh them while the page is closed.
+- Removed remote frontend runtime dependencies so the dashboard can run under extension security rules.
 
 ### Required changes
 
@@ -24,7 +32,7 @@ This release is planned to let multiple people track Steam games and receive Tel
 
 A person visits the public website, signs in or links Telegram, selects a Steam game, sets a target price, and receives a Telegram message when the server detects a qualifying price change. The service continues checking prices while the person is offline.
 
-## [1.0.1] - Current local release
+## [1.0.1] - Current local web release
 
 - Local FastAPI application serves the static frontend.
 - Tracked games and price history are stored in browser IndexedDB.

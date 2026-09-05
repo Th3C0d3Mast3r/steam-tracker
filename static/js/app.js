@@ -3,6 +3,10 @@
  */
 
 document.addEventListener("DOMContentLoaded", async () => {
+  const apiBase = window.location.protocol === "chrome-extension:"
+    ? "http://127.0.0.1:8000"
+    : "";
+
   // Initialize Database
   try {
     await db.init();
@@ -16,7 +20,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   let currentFilter = "all";
   let currentSort = "discount_desc";
   let activeSearchDebounce = null;
-  let historyChartInstance = null;
+  let historyChartData = null;
   let currentGameForTargetEdit = null;
 
   // DOM Elements
@@ -152,7 +156,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     let updatedCount = 0;
     for (const game of trackedGames) {
       try {
-        const res = await fetch(`/api/game/${game.appid}`);
+        const res = await fetch(`${apiBase}/api/game/${game.appid}`);
         if (res.ok) {
           const updated = await res.json();
           if (updated.price !== null) {
@@ -164,7 +168,7 @@ document.addEventListener("DOMContentLoaded", async () => {
             await db.logPriceHistory(game.appid, updated.price, updated.original_price, updated.discount);
             if (previousPrice !== null && updated.price < previousPrice) {
               try {
-                await fetch("/api/notifications/price-drop", {
+                await fetch(`${apiBase}/api/notifications/price-drop`, {
                   method: "POST",
                   headers: { "Content-Type": "application/json" },
                   body: JSON.stringify({
@@ -383,7 +387,7 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   async function performSearch(query) {
     try {
-      const res = await fetch(`/api/search?q=${encodeURIComponent(query)}&limit=10`);
+      const res = await fetch(`${apiBase}/api/search?q=${encodeURIComponent(query)}&limit=10`);
       searchSpinner.style.display = "none";
 
       if (!res.ok) {
@@ -472,11 +476,6 @@ document.addEventListener("DOMContentLoaded", async () => {
 
     const historyData = await db.getPriceHistory(game.appid);
     
-    if (historyChartInstance) {
-      historyChartInstance.destroy();
-      historyChartInstance = null;
-    }
-
     const observations = historyData.filter(record => Number.isFinite(Number(record.price)));
     if (observations.length === 0) {
       historyChartWrap.hidden = true;
@@ -487,72 +486,81 @@ document.addEventListener("DOMContentLoaded", async () => {
     historyChartWrap.hidden = false;
     historyEmptyState.hidden = true;
 
-    const labels = observations.map(h => new Date(h.timestamp).toLocaleDateString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }));
-    const prices = observations.map(h => Number(h.price));
-    const ctx = historyCanvas.getContext("2d");
+    historyChartData = { game, observations };
+    drawPriceHistory();
+  }
 
-    const gradient = ctx.createLinearGradient(0, 0, 0, 300);
-    gradient.addColorStop(0, 'rgba(102, 192, 244, 0.4)');
-    gradient.addColorStop(1, 'rgba(102, 192, 244, 0.0)');
+  function drawPriceHistory() {
+    if (!historyChartData) return;
+    const { game, observations } = historyChartData;
+    const canvas = historyCanvas;
+    const width = canvas.clientWidth;
+    const height = canvas.clientHeight;
+    const ratio = window.devicePixelRatio || 1;
+    canvas.width = width * ratio;
+    canvas.height = height * ratio;
+    const ctx = canvas.getContext("2d");
+    ctx.scale(ratio, ratio);
+    ctx.clearRect(0, 0, width, height);
 
-    historyChartInstance = new Chart(ctx, {
-      type: 'line',
-      data: {
-        labels: labels,
-        datasets: [
-          {
-            label: 'Price (' + game.currency + ')',
-            data: prices,
-            borderColor: '#66c0f4',
-            backgroundColor: gradient,
-            borderWidth: 3,
-            pointBackgroundColor: '#22c55e',
-            pointRadius: 5,
-            fill: true,
-            tension: 0.2
-          },
-          {
-            label: 'Target Price',
-            data: Array(labels.length).fill(game.target_price),
-            borderColor: '#ef4444',
-            borderDash: [6, 6],
-            borderWidth: 2,
-            pointRadius: 0,
-            fill: false
-          }
-        ]
-      },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        plugins: {
-          legend: {
-            labels: { color: '#f3f4f6' }
-          },
-          tooltip: {
-            mode: 'index',
-            intersect: false,
-            callbacks: {
-              label: (context) => `${context.dataset.label}: ${formatCurrency(context.parsed.y, game.currency)}`
-            }
-          }
-        },
-        scales: {
-          x: {
-            grid: { color: 'rgba(255,255,255,0.05)' },
-            ticks: { color: '#9ca3af' }
-          },
-          y: {
-            grid: { color: 'rgba(255,255,255,0.05)' },
-            ticks: {
-              color: '#9ca3af',
-              callback: (value) => formatCurrency(value, game.currency)
-            }
-          }
-        }
-      }
+    const values = observations.map(record => Number(record.price));
+    const max = Math.max(...values, game.target_price);
+    const min = Math.min(...values, game.target_price);
+    const range = Math.max(max - min, 1);
+    const left = 64;
+    const right = 16;
+    const top = 18;
+    const bottom = 36;
+    const plotWidth = Math.max(width - left - right, 1);
+    const plotHeight = Math.max(height - top - bottom, 1);
+    const xFor = index => left + (observations.length === 1 ? plotWidth / 2 : index * plotWidth / (observations.length - 1));
+    const yFor = value => top + (max - value) * plotHeight / range;
+
+    ctx.font = "12px sans-serif";
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = "rgba(255,255,255,0.08)";
+    ctx.fillStyle = "#9ca3af";
+    for (let step = 0; step <= 4; step++) {
+      const value = max - range * step / 4;
+      const y = yFor(value);
+      ctx.beginPath();
+      ctx.moveTo(left, y);
+      ctx.lineTo(width - right, y);
+      ctx.stroke();
+      ctx.fillText(formatCurrency(value, game.currency), 4, y + 4);
+    }
+
+    ctx.strokeStyle = "#ef4444";
+    ctx.setLineDash([6, 6]);
+    ctx.beginPath();
+    ctx.moveTo(left, yFor(game.target_price));
+    ctx.lineTo(width - right, yFor(game.target_price));
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    ctx.strokeStyle = "#66c0f4";
+    ctx.fillStyle = "#22c55e";
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    observations.forEach((record, index) => {
+      const x = xFor(index);
+      const y = yFor(Number(record.price));
+      if (index === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+    observations.forEach((record, index) => {
+      ctx.beginPath();
+      ctx.arc(xFor(index), yFor(Number(record.price)), 4, 0, Math.PI * 2);
+      ctx.fill();
+    });
+    ctx.fillStyle = "#9ca3af";
+    observations.forEach((record, index) => {
+      const date = new Date(record.timestamp).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+      ctx.fillText(date, xFor(index) - 18, height - 10);
     });
   }
+
+  window.addEventListener("resize", drawPriceHistory);
 
   // --- Utility Functions ---
 

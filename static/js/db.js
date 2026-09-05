@@ -46,6 +46,7 @@ class SteamTrackerDB {
 
   async getAllGames() {
     await this.init();
+    await this.syncFromExtensionStorage();
     return new Promise((resolve, reject) => {
       const tx = this.db.transaction("tracked_games", "readonly");
       const store = tx.objectStore("tracked_games");
@@ -106,7 +107,10 @@ class SteamTrackerDB {
         });
       }
 
-      tx.oncomplete = () => resolve(trackedGame);
+      tx.oncomplete = async () => {
+        await this.syncToExtensionStorage(trackedGame);
+        resolve(trackedGame);
+      };
       tx.onerror = () => reject(tx.error);
     });
   }
@@ -118,7 +122,10 @@ class SteamTrackerDB {
       const store = tx.objectStore("tracked_games");
       const request = store.put(trackedGame);
 
-      request.onsuccess = () => resolve(trackedGame);
+      request.onsuccess = async () => {
+        await this.syncToExtensionStorage(trackedGame);
+        resolve(trackedGame);
+      };
       request.onerror = () => reject(request.error);
     });
   }
@@ -145,7 +152,15 @@ class SteamTrackerDB {
         }
       };
 
-      tx.oncomplete = () => resolve(true);
+      tx.oncomplete = async () => {
+        if (this.isExtension()) {
+          const { trackedGames = [] } = await chrome.storage.local.get("trackedGames");
+          await chrome.storage.local.set({
+            trackedGames: trackedGames.filter((game) => game.appid !== targetAppid)
+          });
+        }
+        resolve(true);
+      };
       tx.onerror = () => reject(tx.error);
     });
   }
@@ -232,7 +247,38 @@ class SteamTrackerDB {
         });
       }
 
-      tx.oncomplete = () => resolve(true);
+      tx.oncomplete = async () => {
+        const games = await this.getAllGames();
+        if (this.isExtension()) {
+          await chrome.storage.local.set({ trackedGames: games });
+        }
+        resolve(true);
+      };
+      tx.onerror = () => reject(tx.error);
+    });
+  }
+
+  isExtension() {
+    return typeof chrome !== "undefined" && chrome.storage && chrome.storage.local;
+  }
+
+  async syncToExtensionStorage(game) {
+    if (!this.isExtension()) return;
+    const { trackedGames = [] } = await chrome.storage.local.get("trackedGames");
+    const otherGames = trackedGames.filter((storedGame) => storedGame.appid !== game.appid);
+    await chrome.storage.local.set({ trackedGames: [...otherGames, game] });
+  }
+
+  async syncFromExtensionStorage() {
+    if (!this.isExtension()) return;
+    const { trackedGames = [] } = await chrome.storage.local.get("trackedGames");
+    if (trackedGames.length === 0) return;
+
+    return new Promise((resolve, reject) => {
+      const tx = this.db.transaction("tracked_games", "readwrite");
+      const store = tx.objectStore("tracked_games");
+      trackedGames.forEach((game) => store.put(game));
+      tx.oncomplete = resolve;
       tx.onerror = () => reject(tx.error);
     });
   }
