@@ -44,6 +44,17 @@ python -m uvicorn app:app --reload
 
 Open http://127.0.0.1:8000 in a browser. The API documentation is available at http://127.0.0.1:8000/docs, and the health check is at http://127.0.0.1:8000/api/health.
 
+## Render keep-alive
+
+The server can optionally ping its public health endpoint every three minutes. In Render, add these environment variables to the web service:
+
+```text
+KEEP_ALIVE_URL=https://your-service.onrender.com/api/health
+KEEP_ALIVE_INTERVAL_SECONDS=180
+```
+
+The keep-alive loop is disabled when `KEEP_ALIVE_URL` is not set, so local development is unaffected. A self-ping is only a best-effort workaround for sleeping instances; an external uptime monitor or a paid always-on Render instance is more reliable. This does not create a background price-monitoring worker.
+
 ## Telegram alerts in v1.0.1
 
 Telegram is optional. To configure it:

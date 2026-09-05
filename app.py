@@ -1,4 +1,8 @@
 import os
+import asyncio
+from contextlib import asynccontextmanager
+from urllib.request import urlopen
+
 from fastapi import FastAPI, Query, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
@@ -7,6 +11,37 @@ from pydantic import BaseModel, Field
 
 from backend.notifications import send_telegram_price_drop
 from backend.steam import search_game, get_game_details
+
+
+KEEP_ALIVE_URL = os.getenv("KEEP_ALIVE_URL")
+KEEP_ALIVE_INTERVAL_SECONDS = int(os.getenv("KEEP_ALIVE_INTERVAL_SECONDS", "180"))
+
+
+def ping_keep_alive_url() -> None:
+    with urlopen(KEEP_ALIVE_URL, timeout=10) as response:
+        response.read(1)
+
+
+async def keep_alive_loop() -> None:
+    while True:
+        await asyncio.sleep(KEEP_ALIVE_INTERVAL_SECONDS)
+        try:
+            await asyncio.to_thread(ping_keep_alive_url)
+        except Exception as error:
+            print(f"Keep-alive request failed: {error}")
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    keep_alive_task = None
+    if KEEP_ALIVE_URL:
+        keep_alive_task = asyncio.create_task(keep_alive_loop())
+    try:
+        yield
+    finally:
+        if keep_alive_task:
+            keep_alive_task.cancel()
+            await asyncio.gather(keep_alive_task, return_exceptions=True)
 
 
 class PriceDropNotification(BaseModel):
@@ -20,7 +55,8 @@ class PriceDropNotification(BaseModel):
 app = FastAPI(
     title="Steam Tracker API",
     description="Backend API for Steam Price Tracker",
-    version="1.0.0"
+    version="1.0.0",
+    lifespan=lifespan,
 )
 
 # Enable CORS for local development
