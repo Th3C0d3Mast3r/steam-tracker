@@ -4,9 +4,9 @@ Steam Tracker checks current Steam store prices, lets you save games with a targ
 
 ## Current version: v1.0.1
 
-v1.0.1 is a local, single-user release:
+v1.0.1 is a lightweight multi-user release:
 
-- Games and price history are stored in the browser's IndexedDB database.
+- Games and price history are stored in the server's SQLite database, isolated by an anonymous browser account token.
 - Steam search and current-price requests are made through the local FastAPI server.
 - The price graph contains only observations recorded when a game is added or refreshed; it does not invent historical values.
 - `Refresh All` checks every tracked game and records the returned Steam price.
@@ -55,6 +55,8 @@ KEEP_ALIVE_INTERVAL_SECONDS=180
 
 The keep-alive loop is disabled when `KEEP_ALIVE_URL` is not set, so local development is unaffected. A self-ping is only a best-effort workaround for sleeping instances; an external uptime monitor or a paid always-on Render instance is more reliable. This does not create a background price-monitoring worker.
 
+For a public Render deployment, use a persistent database or disk. The default SQLite file is suitable for a prototype, but a free web service's local filesystem can be replaced during restarts or redeploys. Do not configure the global Telegram environment variables for a public multi-user deployment; per-user Telegram accounts and authentication are not implemented yet.
+
 ## Telegram alerts in v1.0.1
 
 Telegram is optional. To configure it:
@@ -84,14 +86,12 @@ static/               Browser frontend, CSS, JavaScript, and IndexedDB layer
 test_steam.py         Manual Steam search smoke script
 ```
 
-## Making it public: planned v1.1.0
+## Remaining production work
 
-Do not deploy v1.0.1 unchanged as a shared public service. Its IndexedDB storage means each visitor sees a separate private list, and the server cannot check prices for users who are offline.
+The current release supports separate anonymous browser accounts, but it is not yet a full authenticated SaaS service. A production release still needs:
 
-The planned v1.1.0 should make tracking available to any person through Telegram. The required changes are documented in [CHANGELOG.md](CHANGELOG.md), but are not implemented in this release. At a high level, v1.1.0 needs:
-
-- User identity and authentication, such as Telegram Login or a secure account-linking flow.
-- Server-side database storage for users, tracked games, target prices, price observations, and notification history.
+- User identity and authentication, such as Telegram Login or email accounts.
+- A production database such as PostgreSQL instead of ephemeral SQLite.
 - A background scheduler or worker that polls Steam independently of browser sessions.
 - Per-user Telegram chat IDs and encrypted or securely managed bot configuration; never store secrets in frontend code.
 - Deduplicated alerts, retry handling, rate limits, and protection against Steam/API failures.

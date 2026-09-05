@@ -1,81 +1,50 @@
 /**
- * SteamTrackerDB - Client-side IndexedDB Storage Layer
+ * Server-backed storage for the current browser account.
  */
 class SteamTrackerDB {
   constructor() {
-    this.dbName = "SteamTrackerDB";
-    this.dbVersion = 1;
-    this.db = null;
+    this.userIdKey = "steam-tracker-user-id";
+    this.userId = null;
+    this.apiBase = window.location.protocol === "chrome-extension:"
+      ? "http://127.0.0.1:8000"
+      : "";
   }
 
   async init() {
-    if (this.db) return this.db;
+    if (this.userId) return;
 
-    return new Promise((resolve, reject) => {
-      const request = window.indexedDB.open(this.dbName, this.dbVersion);
+    this.userId = localStorage.getItem(this.userIdKey);
+    if (!this.userId) {
+      const bytes = new Uint8Array(32);
+      crypto.getRandomValues(bytes);
+      this.userId = Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
+      localStorage.setItem(this.userIdKey, this.userId);
+    }
+  }
 
-      request.onerror = (event) => {
-        console.error("IndexedDB error:", event.target.error);
-        reject(event.target.error);
-      };
-
-      request.onsuccess = (event) => {
-        this.db = event.target.result;
-        resolve(this.db);
-      };
-
-      request.onupgradeneeded = (event) => {
-        const db = event.target.result;
-
-        // Store for tracked games (keyed by appid)
-        if (!db.objectStoreNames.contains("tracked_games")) {
-          const gameStore = db.createObjectStore("tracked_games", { keyPath: "appid" });
-          gameStore.createIndex("name", "name", { unique: false });
-          gameStore.createIndex("date_added", "date_added", { unique: false });
-        }
-
-        // Store for historical price records
-        if (!db.objectStoreNames.contains("price_history")) {
-          const historyStore = db.createObjectStore("price_history", { keyPath: "id", autoIncrement: true });
-          historyStore.createIndex("appid", "appid", { unique: false });
-          historyStore.createIndex("timestamp", "timestamp", { unique: false });
-        }
-      };
-    });
+  async request(path, options = {}) {
+    await this.init();
+    const headers = {
+      "X-User-ID": this.userId,
+      ...(options.body ? { "Content-Type": "application/json" } : {}),
+      ...(options.headers || {})
+    };
+    const response = await fetch(`${this.apiBase}${path}`, { ...options, headers });
+    if (!response.ok) {
+      const detail = await response.text();
+      throw new Error(detail || `Request failed with status ${response.status}`);
+    }
+    return response.status === 204 ? null : response.json();
   }
 
   async getAllGames() {
-    await this.init();
-    await this.syncFromExtensionStorage();
-    return new Promise((resolve, reject) => {
-      const tx = this.db.transaction("tracked_games", "readonly");
-      const store = tx.objectStore("tracked_games");
-      const request = store.getAll();
-
-      request.onsuccess = () => resolve(request.result || []);
-      request.onerror = () => reject(request.error);
-    });
-  }
-
-  async getGame(appid) {
-    await this.init();
-    return new Promise((resolve, reject) => {
-      const tx = this.db.transaction("tracked_games", "readonly");
-      const store = tx.objectStore("tracked_games");
-      const request = store.get(Number(appid));
-
-      request.onsuccess = () => resolve(request.result || null);
-      request.onerror = () => reject(request.error);
-    });
+    return this.request("/api/tracked-games");
   }
 
   async addGame(gameData, targetPrice) {
-    await this.init();
-    const appid = Number(gameData.appid);
-    const now = new Date().toISOString();
-
+    const dateAdded = new Date().toISOString();
     const trackedGame = {
-      appid: appid,
+      appid: Number(gameData.appid),
       name: gameData.name,
       url: gameData.url,
       image: gameData.image,
@@ -86,142 +55,49 @@ class SteamTrackerDB {
       currency: gameData.currency || "INR",
       release_date: gameData.release_date || null,
       review_summary: gameData.review_summary || null,
-      date_added: now
+      date_added: dateAdded
     };
-
-    return new Promise((resolve, reject) => {
-      const tx = this.db.transaction(["tracked_games", "price_history"], "readwrite");
-      const gameStore = tx.objectStore("tracked_games");
-      const historyStore = tx.objectStore("price_history");
-
-      gameStore.put(trackedGame);
-
-      // Log initial price entry if price is known
-      if (trackedGame.current_price !== null) {
-        historyStore.add({
-          appid: appid,
-          price: trackedGame.current_price,
-          original_price: trackedGame.original_price,
-          discount: trackedGame.discount,
-          timestamp: now
-        });
-      }
-
-      tx.oncomplete = async () => {
-        await this.syncToExtensionStorage(trackedGame);
-        resolve(trackedGame);
-      };
-      tx.onerror = () => reject(tx.error);
+    return this.request("/api/tracked-games", {
+      method: "POST",
+      body: JSON.stringify(trackedGame)
     });
   }
 
   async updateGame(trackedGame) {
-    await this.init();
-    return new Promise((resolve, reject) => {
-      const tx = this.db.transaction("tracked_games", "readwrite");
-      const store = tx.objectStore("tracked_games");
-      const request = store.put(trackedGame);
-
-      request.onsuccess = async () => {
-        await this.syncToExtensionStorage(trackedGame);
-        resolve(trackedGame);
-      };
-      request.onerror = () => reject(request.error);
+    return this.request(`/api/tracked-games/${Number(trackedGame.appid)}`, {
+      method: "PATCH",
+      body: JSON.stringify(trackedGame)
     });
   }
 
   async removeGame(appid) {
-    await this.init();
-    const targetAppid = Number(appid);
-    return new Promise((resolve, reject) => {
-      const tx = this.db.transaction(["tracked_games", "price_history"], "readwrite");
-      const gameStore = tx.objectStore("tracked_games");
-      const historyStore = tx.objectStore("price_history");
-
-      gameStore.delete(targetAppid);
-
-      // Also clean up history records for this game
-      const index = historyStore.index("appid");
-      const request = index.openCursor(IDBKeyRange.only(targetAppid));
-
-      request.onsuccess = (event) => {
-        const cursor = event.target.result;
-        if (cursor) {
-          cursor.delete();
-          cursor.continue();
-        }
-      };
-
-      tx.oncomplete = async () => {
-        if (this.isExtension()) {
-          const { trackedGames = [] } = await chrome.storage.local.get("trackedGames");
-          await chrome.storage.local.set({
-            trackedGames: trackedGames.filter((game) => game.appid !== targetAppid)
-          });
-        }
-        resolve(true);
-      };
-      tx.onerror = () => reject(tx.error);
-    });
+    await this.request(`/api/tracked-games/${Number(appid)}`, { method: "DELETE" });
+    return true;
   }
 
-  async logPriceHistory(appid, price, original_price = null, discount = 0) {
-    await this.init();
-    const appidNum = Number(appid);
-    const now = new Date().toISOString();
-
-    return new Promise((resolve, reject) => {
-      const tx = this.db.transaction("price_history", "readwrite");
-      const store = tx.objectStore("price_history");
-      const request = store.add({
-        appid: appidNum,
+  async logPriceHistory(appid, price, originalPrice = null, discount = 0) {
+    return this.request(`/api/tracked-games/${Number(appid)}/history`, {
+      method: "POST",
+      body: JSON.stringify({
+        appid: Number(appid),
         price: parseFloat(price),
-        original_price: original_price !== null ? parseFloat(original_price) : null,
+        original_price: originalPrice !== null ? parseFloat(originalPrice) : null,
         discount: Number(discount),
-        timestamp: now
-      });
-
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
+        timestamp: new Date().toISOString()
+      })
     });
   }
 
   async getPriceHistory(appid) {
-    await this.init();
-    const appidNum = Number(appid);
-
-    return new Promise((resolve, reject) => {
-      const tx = this.db.transaction("price_history", "readonly");
-      const store = tx.objectStore("price_history");
-      const index = store.index("appid");
-      const request = index.getAll(IDBKeyRange.only(appidNum));
-
-      request.onsuccess = () => {
-        const results = request.result || [];
-        results.sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
-        resolve(results);
-      };
-      request.onerror = () => reject(request.error);
-    });
+    return this.request(`/api/tracked-games/${Number(appid)}/history`);
   }
 
   async exportData() {
-    const games = await this.getAllGames();
-    await this.init();
-    
-    const history = await new Promise((resolve, reject) => {
-      const tx = this.db.transaction("price_history", "readonly");
-      const store = tx.objectStore("price_history");
-      const request = store.getAll();
-      request.onsuccess = () => resolve(request.result || []);
-      request.onerror = () => reject(request.error);
-    });
-
     return {
-      version: 1,
+      version: 2,
       exported_at: new Date().toISOString(),
-      tracked_games: games,
-      price_history: history
+      tracked_games: await this.getAllGames(),
+      price_history: await this.request("/api/price-history")
     };
   }
 
@@ -229,60 +105,15 @@ class SteamTrackerDB {
     if (!data || !Array.isArray(data.tracked_games)) {
       throw new Error("Invalid import data format.");
     }
-
-    await this.init();
-    return new Promise((resolve, reject) => {
-      const tx = this.db.transaction(["tracked_games", "price_history"], "readwrite");
-      const gameStore = tx.objectStore("tracked_games");
-      const historyStore = tx.objectStore("price_history");
-
-      data.tracked_games.forEach((game) => {
-        gameStore.put(game);
-      });
-
-      if (Array.isArray(data.price_history)) {
-        data.price_history.forEach((record) => {
-          delete record.id; // Allow auto-increment
-          historyStore.add(record);
-        });
-      }
-
-      tx.oncomplete = async () => {
-        const games = await this.getAllGames();
-        if (this.isExtension()) {
-          await chrome.storage.local.set({ trackedGames: games });
-        }
-        resolve(true);
-      };
-      tx.onerror = () => reject(tx.error);
+    await this.request("/api/data/import", {
+      method: "POST",
+      body: JSON.stringify({
+        tracked_games: data.tracked_games,
+        price_history: Array.isArray(data.price_history) ? data.price_history : []
+      })
     });
+    return true;
   }
-
-  isExtension() {
-    return typeof chrome !== "undefined" && chrome.storage && chrome.storage.local;
-  }
-
-  async syncToExtensionStorage(game) {
-    if (!this.isExtension()) return;
-    const { trackedGames = [] } = await chrome.storage.local.get("trackedGames");
-    const otherGames = trackedGames.filter((storedGame) => storedGame.appid !== game.appid);
-    await chrome.storage.local.set({ trackedGames: [...otherGames, game] });
-  }
-
-  async syncFromExtensionStorage() {
-    if (!this.isExtension()) return;
-    const { trackedGames = [] } = await chrome.storage.local.get("trackedGames");
-    if (trackedGames.length === 0) return;
-
-    return new Promise((resolve, reject) => {
-      const tx = this.db.transaction("tracked_games", "readwrite");
-      const store = tx.objectStore("tracked_games");
-      trackedGames.forEach((game) => store.put(game));
-      tx.oncomplete = resolve;
-      tx.onerror = () => reject(tx.error);
-    });
-  }
-
 }
 
 const db = new SteamTrackerDB();

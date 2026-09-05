@@ -14,6 +14,7 @@ class Game(BaseModel):
     review_summary: Optional[str] = None
 
 class PriceRecord(BaseModel):
+    id: Optional[int] = None
     appid: int
     price: Optional[float] = None
     original_price: Optional[float] = None
@@ -32,4 +33,5 @@ class TrackedGame(BaseModel):
     currency: str = "INR"
     release_date: Optional[str] = None
     review_summary: Optional[str] = None
+    date_added: Optional[str] = None
 
