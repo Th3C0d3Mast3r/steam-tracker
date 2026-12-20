@@ -3,160 +3,163 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Steam Tracker - Game Price & Deal Tracker</title>
-  <meta name="description" content="Track Steam game prices, discount alerts, and price history with client-side IndexedDB storage." />
-
-  <!-- App Stylesheet -->
+  <title>Steam Tracker</title>
+  <meta name="description" content="Watch Steam prices against your own targets and get a Telegram message when a game gets cheaper." />
+  <meta name="color-scheme" content="light dark" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..700&family=Instrument+Sans:wght@400..700&display=swap" rel="stylesheet" />
+  <script>
+    // Apply the saved theme (or the system one) before first paint.
+    (function () {
+      var saved = localStorage.getItem("steam-tracker-theme");
+      var dark = saved ? saved === "dark" : window.matchMedia("(prefers-color-scheme: dark)").matches;
+      document.documentElement.dataset.theme = dark ? "dark" : "light";
+    })();
+  </script>
   <link rel="stylesheet" href="css/styles.css" />
 </head>
 <body>
 
-  <!-- Navigation Header -->
-  <header>
-    <div class="container header-content">
-      <a href="/" class="logo">Steam Tracker</a>
-
-      <div class="header-actions">
-        <button id="btnOpenSearch" class="btn btn-steam">Track Game</button>
-        <button id="btnRefreshAll" class="btn btn-secondary" title="Refresh all game prices live from Steam">
-          Refresh All
+  <header class="topbar">
+    <div class="wrap topbar-inner">
+      <a href="/" class="wordmark" aria-label="Steam Tracker home">
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+          <path d="M3 17 L9 11 L13 15 L21 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+          <circle cx="21" cy="7" r="2.2" fill="currentColor"/>
+        </svg>
+        Steam Tracker
+      </a>
+      <nav class="topbar-actions">
+        <a href="#alerts" id="telegramPill" class="pill" hidden></a>
+        <button id="btnTheme" class="icon-btn theme-toggle" type="button" aria-label="Switch to dark theme" title="Switch theme">
+          <svg class="icon-sun" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 2.5v2.2M12 19.3v2.2M4.6 4.6l1.6 1.6M17.8 17.8l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.6 19.4l1.6-1.6M17.8 6.2l1.6-1.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+          <svg class="icon-moon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
         </button>
-        <button id="btnExportData" class="btn btn-secondary" title="Backup tracked data to JSON">Export</button>
-        <button id="btnImportData" class="btn btn-secondary" title="Restore tracked data from JSON backup">Import</button>
-        <input type="file" id="fileImportInput" accept=".json" style="display: none;" />
-      </div>
+        <button id="btnOpenSearch" class="btn btn-primary" type="button">Add game</button>
+      </nav>
     </div>
   </header>
 
-  <!-- Main Container -->
-  <main class="container">
-    
-    <!-- Hero / Stats Dashboard -->
-    <section class="hero-section">
-      <div class="stats-grid">
-        <div class="stat-card">
-          <div class="stat-info">
-            <h4>Total Tracked</h4>
-            <div class="stat-value" id="statTotalTracked">0</div>
-          </div>
-        </div>
+  <main class="wrap">
 
-        <div class="stat-card">
-          <div class="stat-info">
-            <h4>Games On Sale</h4>
-            <div class="stat-value" id="statOnSale">0</div>
-          </div>
-        </div>
-
-        <div class="stat-card">
-          <div class="stat-info">
-            <h4>Potential Savings</h4>
-            <div class="stat-value" id="statSavings">₹0.00</div>
-          </div>
-        </div>
-
-        <div class="stat-card">
-          <div class="stat-info">
-            <h4>Targets Met</h4>
-            <div class="stat-value" id="statTargetMet">0</div>
-          </div>
-        </div>
+    <section class="summary" aria-live="polite">
+      <h1 id="summaryHeadline" class="summary-headline">Loading your watchlist…</h1>
+      <div class="summary-meta">
+        <span id="checkStatus" class="check-status"></span>
+        <button id="btnRefreshAll" class="btn btn-quiet" type="button">Check prices now</button>
       </div>
     </section>
 
-    <!-- Filter & Sort Bar -->
-    <section class="controls-bar">
-      <div class="filter-group">
-        <button class="filter-btn active" data-filter="all">All Games</button>
-        <button class="filter-btn" data-filter="target_met">Target Met</button>
-        <button class="filter-btn" data-filter="on_sale">On Sale</button>
+    <section class="list-section" aria-label="Tracked games">
+      <div class="list-controls">
+        <div class="segmented" role="tablist" aria-label="Filter games">
+          <button class="seg active" data-filter="all" role="tab" aria-selected="true">All <span data-count="all"></span></button>
+          <button class="seg" data-filter="target_met" role="tab" aria-selected="false">At target <span data-count="target_met"></span></button>
+          <button class="seg" data-filter="on_sale" role="tab" aria-selected="false">On sale <span data-count="on_sale"></span></button>
+        </div>
+        <label class="sort">
+          <span>Sort</span>
+          <select id="sortSelect">
+            <option value="closest">Closest to target</option>
+            <option value="discount_desc">Biggest discount</option>
+            <option value="price_asc">Lowest price</option>
+            <option value="price_desc">Highest price</option>
+            <option value="title_asc">Name</option>
+            <option value="date_added">Recently added</option>
+          </select>
+        </label>
       </div>
 
-      <div class="sort-group">
-        <label for="sortSelect" style="font-size:0.85rem; color: var(--text-muted); font-weight:600;">Sort By:</label>
-        <select id="sortSelect" class="select-input">
-          <option value="discount_desc">Highest Discount %</option>
-          <option value="price_asc">Price: Low to High</option>
-          <option value="price_desc">Price: High to Low</option>
-          <option value="title_asc">Name: A to Z</option>
-          <option value="date_added">Recently Added</option>
-        </select>
+      <ol id="gamesList" class="games"></ol>
+
+      <div id="emptyState" class="empty" hidden>
+        <p class="empty-title">Nothing on your watchlist yet.</p>
+        <p class="empty-body">Add a game, set the price you'd pay for it, and Steam Tracker checks the store every few hours.</p>
+        <button class="btn btn-primary" type="button" data-open-search>Add your first game</button>
+      </div>
+      <p id="filterEmpty" class="filter-empty" hidden>No games match this filter.</p>
+    </section>
+
+    <section id="alerts" class="alerts" aria-labelledby="alertsTitle">
+      <div class="alerts-copy">
+        <h2 id="alertsTitle">Price alerts on Telegram</h2>
+        <p>Get a message from our bot when a game you track drops in price, even when this tab is closed.</p>
+      </div>
+      <div id="telegramPanel" class="alerts-panel">
+        <p class="muted">Checking connection…</p>
       </div>
     </section>
 
-    <!-- Tracked Games Cards Grid -->
-    <section id="gamesGrid" class="games-grid"></section>
-
-    <!-- Empty State -->
-    <section id="emptyState" class="empty-state" style="display: none;">
-      <h3>No Tracked Games Found</h3>
-      <p>Start tracking your favorite Steam games to monitor live discounts and price drops.</p>
-      <button class="btn btn-primary" onclick="document.getElementById('btnOpenSearch').click()">Add First Game</button>
-    </section>
   </main>
 
-  <!-- Search & Add Game Modal -->
-  <div id="searchModal" class="modal-overlay">
-    <div class="modal-container">
-      <div class="modal-header">
-        <h3>Search Steam Store</h3>
-        <button id="btnCloseSearchModal" class="modal-close">&times;</button>
-      </div>
-      <div class="modal-body">
-        <div class="search-box-wrap">
-          <input type="text" id="searchInput" placeholder="Search for a game (e.g. Witcher, Red Dead, Cyberpunk)..." autocomplete="off" />
-        </div>
-        <div id="searchSpinner" class="spinner" style="display: none; margin: 20px auto;"></div>
-        <div id="searchResultsList" class="search-results-list"></div>
-      </div>
+  <footer class="wrap footer">
+    <span class="footer-left">
+    <span class="credit">
+      Made with
+      <svg viewBox="0 0 24 24" width="18" height="18" role="img" aria-label="a game controller"><path d="M7.5 8h9a4.5 4.5 0 0 1 4.4 5.5l-.8 3.4a2.2 2.2 0 0 1-3.8 1L14.6 16H9.4l-1.7 1.9a2.2 2.2 0 0 1-3.8-1l-.8-3.4A4.5 4.5 0 0 1 7.5 8z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M8 11v3M6.5 12.5h3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="15.5" cy="11.5" r="1" fill="currentColor"/><circle cx="17.3" cy="13.4" r="1" fill="currentColor"/></svg>
+      by <a href="https://deveshacharya.is-a.dev" target="_blank" rel="noopener">Devesh Acharya</a>
+    </span>
+    <a id="versionChip" class="version-chip" href="https://github.com/Th3C0d3Mast3r/steam-tracker/blob/main/CHANGELOG.md" target="_blank" rel="noopener" title="What's new in this version" hidden></a>
+    </span>
+    <span class="footer-actions">
+      <button id="btnExportData" class="link-btn" type="button" title="Your watchlist is tied to this browser. Keep a backup to move it.">Download backup</button>
+      <button id="btnImportData" class="link-btn" type="button">Restore from backup</button>
+      <input type="file" id="fileImportInput" accept=".json" hidden />
+    </span>
+  </footer>
+
+  <!-- Add game -->
+  <dialog id="searchModal" class="sheet sheet-wide" aria-labelledby="searchTitle">
+    <div class="sheet-head">
+      <h3 id="searchTitle">Add a game</h3>
+      <button class="icon-btn" type="button" data-close aria-label="Close">
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </button>
     </div>
-  </div>
-
-  <!-- Edit Target Price Modal -->
-  <div id="editTargetModal" class="modal-overlay">
-    <div class="modal-container" style="max-width: 440px;">
-      <div class="modal-header">
-        <h3>Edit Target Price</h3>
-        <button id="btnCloseEditTargetModal" class="modal-close">&times;</button>
-      </div>
-      <div class="modal-body">
-        <form id="formEditTarget">
-          <p id="editTargetGameTitle" style="font-weight: 700; color: var(--accent-cyan); margin-bottom: 16px;"></p>
-          <div class="form-group">
-            <label for="editTargetInput">New Alert Target Price (₹):</label>
-            <input type="number" id="editTargetInput" class="form-control" step="0.01" min="0" required />
-          </div>
-          <div style="display: flex; gap: 10px; justify-content: flex-end; margin-top: 24px;">
-            <button type="button" class="btn btn-secondary" onclick="document.getElementById('btnCloseEditTargetModal').click()">Cancel</button>
-            <button type="submit" class="btn btn-primary">Save Target</button>
-          </div>
-        </form>
-      </div>
+    <div class="search-field">
+      <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M16 16l4.5 4.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      <input type="search" id="searchInput" placeholder="Search the Steam store" autocomplete="off" aria-label="Search the Steam store" />
     </div>
-  </div>
+    <div id="searchResultsList" class="results" aria-live="polite"></div>
+  </dialog>
 
-  <!-- Price History Modal -->
-  <div id="historyModal" class="modal-overlay">
-    <div class="modal-container" style="max-width: 720px;">
-      <div class="modal-header">
-        <h3 id="historyGameTitle">Price History</h3>
-        <button id="btnCloseHistoryModal" class="modal-close">&times;</button>
+  <!-- Edit target -->
+  <dialog id="editTargetModal" class="sheet" aria-labelledby="editTargetTitle">
+    <form id="formEditTarget" method="dialog">
+      <div class="sheet-head">
+        <h3 id="editTargetTitle">Change target price</h3>
+        <button class="icon-btn" type="button" data-close aria-label="Close">
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        </button>
       </div>
-      <div class="modal-body">
-        <div id="historyEmptyState" class="history-empty-state" hidden>
-          No price observations yet. Refresh this game after tracking it to build a history.
-        </div>
-        <div id="historyChartWrap" style="position: relative; height: 350px; width: 100%;">
-          <canvas id="historyCanvas"></canvas>
-        </div>
+      <p id="editTargetGameTitle" class="sheet-sub"></p>
+      <label class="field">
+        <span>Alert me at or below</span>
+        <span class="money-input"><span id="editTargetSymbol">₹</span><input type="number" id="editTargetInput" step="1" min="0" required /></span>
+      </label>
+      <div class="sheet-actions">
+        <button type="button" class="btn btn-quiet" data-close>Cancel</button>
+        <button type="submit" class="btn btn-primary">Save target</button>
       </div>
+    </form>
+  </dialog>
+
+  <!-- History -->
+  <dialog id="historyModal" class="sheet sheet-wide" aria-labelledby="historyGameTitle">
+    <div class="sheet-head">
+      <h3 id="historyGameTitle">Price history</h3>
+      <button class="icon-btn" type="button" data-close aria-label="Close">
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </button>
     </div>
-  </div>
+    <p id="historyFacts" class="sheet-sub"></p>
+    <p id="historyEmptyState" class="muted" hidden>No prices recorded yet. They appear here after the next check.</p>
+    <div id="historyChartWrap" class="chart"><canvas id="historyCanvas"></canvas></div>
+  </dialog>
 
-  <!-- Toast Container -->
-  <div id="toastContainer" class="toast-container"></div>
+  <div id="toastContainer" class="toasts" aria-live="polite"></div>
 
-  <!-- Application Scripts -->
   <script src="js/db.js"></script>
   <script src="js/app.js"></script>
 </body>

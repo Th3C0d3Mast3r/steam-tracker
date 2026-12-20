@@ -1,6 +1,27 @@
 # Changelog
 
-## [1.1.0] - In progress: browser extension and public Telegram tracking
+## [1.1.0] - 2026-12-20
+
+### Added
+
+- Scheduled server-side price checks every 3 hours (`SCRAPE_INTERVAL_HOURS`), deduplicated per Steam app and paced for Steam's rate limit.
+- Self-ping keep-alive through `/api/cron/tick` using Render's `RENDER_EXTERNAL_URL`, so a free instance stays awake and keeps checking.
+- `/api/status` for the time of the last and next check, and `POST /api/cron/refresh` (guarded by `CRON_SECRET`) to force a check.
+- Per-user Telegram linking with one-time codes, plus `/list` and `/stop` bot commands.
+- `POST /api/tracked-games/refresh` runs the manual price check on the server.
+
+### Changed
+
+- Redesigned the interface: a summary sentence, game rows with a target-distance track, inline target entry when adding a game, and a charcoal, amber and red palette.
+- Added a light/dark theme toggle that follows the system setting until changed.
+- Added a footer credit and a version chip that links to this changelog.
+- Price history now records a point when the price changes, plus one a day while it holds.
+
+### Removed
+
+- The public `/api/notifications/price-drop` endpoint and the global `TELEGRAM_CHAT_ID`. Alerts are now sent only by the server, to each user's own linked chat.
+
+## Browser extension prototype (in progress)
 
 The final v1.1.0 release is intended to let multiple people track Steam games and receive Telegram alerts even when their browser is closed. The browser extension prototype is now started, but the public multi-user service changes below are not implemented yet.
 

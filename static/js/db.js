@@ -31,7 +31,8 @@ class SteamTrackerDB {
     };
     const response = await fetch(`${this.apiBase}${path}`, { ...options, headers });
     if (!response.ok) {
-      const detail = await response.text();
+      let detail = await response.text();
+      try { detail = JSON.parse(detail).detail || detail; } catch (_) { /* plain text */ }
       throw new Error(detail || `Request failed with status ${response.status}`);
     }
     return response.status === 204 ? null : response.json();
@@ -90,6 +91,30 @@ class SteamTrackerDB {
 
   async getPriceHistory(appid) {
     return this.request(`/api/tracked-games/${Number(appid)}/history`);
+  }
+
+  async refreshPrices() {
+    return this.request("/api/tracked-games/refresh", { method: "POST" });
+  }
+
+  async getStatus() {
+    return this.request("/api/status");
+  }
+
+  async getTelegram() {
+    return this.request("/api/telegram");
+  }
+
+  async createTelegramLink() {
+    return this.request("/api/telegram/link", { method: "POST" });
+  }
+
+  async sendTelegramTest() {
+    return this.request("/api/telegram/test", { method: "POST" });
+  }
+
+  async unlinkTelegram() {
+    return this.request("/api/telegram", { method: "DELETE" });
   }
 
   async exportData() {

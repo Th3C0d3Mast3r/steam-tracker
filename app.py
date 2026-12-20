@@ -1,9 +1,10 @@
+import hmac
+import logging
 import os
-import asyncio
 import re
+import threading
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
-from urllib.request import urlopen
 
 from fastapi import FastAPI, Query, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -11,11 +12,13 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from backend.notifications import send_telegram_price_drop
+from backend import __version__, scheduler, telegram
+from backend.refresh import refresh_user
 from backend.steam import search_game, get_game_details
 from backend.database import (
     add_history,
     delete_game,
+    delete_telegram_link,
     get_game,
     import_data,
     list_games,
@@ -26,44 +29,20 @@ from backend.database import (
 from backend.models import PriceRecord, TrackedGame
 
 
-KEEP_ALIVE_URL = os.getenv("KEEP_ALIVE_URL")
-KEEP_ALIVE_INTERVAL_SECONDS = int(os.getenv("KEEP_ALIVE_INTERVAL_SECONDS", "180"))
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
 
-
-def ping_keep_alive_url() -> None:
-    with urlopen(KEEP_ALIVE_URL, timeout=10) as response:
-        response.read(1)
-
-
-async def keep_alive_loop() -> None:
-    while True:
-        await asyncio.sleep(KEEP_ALIVE_INTERVAL_SECONDS)
-        try:
-            await asyncio.to_thread(ping_keep_alive_url)
-        except Exception as error:
-            print(f"Keep-alive request failed: {error}")
+CRON_SECRET = os.getenv("CRON_SECRET", "").strip()
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    keep_alive_task = None
-    if KEEP_ALIVE_URL:
-        keep_alive_task = asyncio.create_task(keep_alive_loop())
+    stop = threading.Event()
+    scheduler.start(stop)
+    telegram.start_polling(stop)
     try:
         yield
     finally:
-        if keep_alive_task:
-            keep_alive_task.cancel()
-            await asyncio.gather(keep_alive_task, return_exceptions=True)
-
-
-class PriceDropNotification(BaseModel):
-    game_name: str = Field(min_length=1, max_length=200)
-    appid: int = Field(gt=0)
-    old_price: float = Field(ge=0)
-    new_price: float = Field(ge=0)
-    currency: str = Field(min_length=1, max_length=10)
-    game_url: str = Field(min_length=1, max_length=500)
+        stop.set()
 
 
 class UserDataImport(BaseModel):
@@ -80,7 +59,7 @@ def get_user_id(request: Request) -> str:
 app = FastAPI(
     title="Steam Tracker API",
     description="Backend API for Steam Price Tracker",
-    version="1.0.0",
+    version=__version__,
     lifespan=lifespan,
 )
 
@@ -95,7 +74,7 @@ app.add_middleware(
 
 @app.get("/api/health")
 def health_check():
-    return {"status": "ok", "app": "Steam Tracker API"}
+    return {"status": "ok", "app": "Steam Tracker API", "version": __version__}
 
 
 @app.get("/api/tracked-games")
@@ -193,23 +172,70 @@ def api_get_game_details(
         raise HTTPException(status_code=500, detail=f"Failed to fetch game details: {str(e)}")
 
 
-@app.post("/api/notifications/price-drop")
-def notify_price_drop(notification: PriceDropNotification):
-    if notification.new_price >= notification.old_price:
-        return {"sent": False, "reason": "price_not_lower"}
+@app.post("/api/tracked-games/refresh")
+def api_refresh_tracked_games(request: Request):
+    """Fetch fresh Steam prices for this user's games now."""
+    return refresh_user(get_user_id(request))
 
+
+@app.get("/api/status")
+def api_status():
+    return {
+        "version": __version__,
+        "scheduler": scheduler.status(),
+        "telegram_enabled": telegram.is_enabled(),
+    }
+
+
+# --- Scheduled refresh -----------------------------------------------------------
+# /api/cron/tick is what the server pings on itself to stay awake. It is safe to
+# expose: it only starts a refresh when one is due. An outside uptime monitor
+# (UptimeRobot, cron-job.org) can hit it too, as a backup.
+
+@app.api_route("/api/cron/tick", methods=["GET", "POST", "HEAD"])
+def api_cron_tick():
+    started = scheduler.start_refresh()
+    return {"started": started, **scheduler.status()}
+
+
+@app.post("/api/cron/refresh")
+def api_cron_force_refresh(request: Request, secret: str = Query("", alias="secret")):
+    provided = request.headers.get("X-Cron-Secret") or secret
+    if not CRON_SECRET or not hmac.compare_digest(provided, CRON_SECRET):
+        raise HTTPException(status_code=403, detail="Invalid cron secret")
+    started = scheduler.start_refresh(force=True)
+    return {"started": started, **scheduler.status()}
+
+
+# --- Telegram ------------------------------------------------------------------------
+
+@app.get("/api/telegram")
+def api_telegram_status(request: Request):
+    return telegram.link_status(get_user_id(request))
+
+
+@app.post("/api/telegram/link")
+def api_telegram_create_link(request: Request):
+    user_id = get_user_id(request)
+    if not telegram.is_enabled():
+        raise HTTPException(status_code=503, detail="Telegram alerts aren't configured on this server")
+    return telegram.create_link_code(user_id)
+
+
+@app.post("/api/telegram/test")
+def api_telegram_test(request: Request):
     try:
-        sent = send_telegram_price_drop(
-            game_name=notification.game_name,
-            appid=notification.appid,
-            old_price=notification.old_price,
-            new_price=notification.new_price,
-            currency=notification.currency,
-            game_url=notification.game_url,
-        )
-        return {"sent": sent, "reason": "telegram_not_configured" if not sent else None}
-    except Exception as e:
-        raise HTTPException(status_code=502, detail=f"Failed to send Telegram notification: {str(e)}")
+        sent = telegram.send_test_message(get_user_id(request))
+    except Exception as error:
+        raise HTTPException(status_code=502, detail=f"Telegram rejected the message: {error}")
+    if not sent:
+        raise HTTPException(status_code=409, detail="Telegram isn't connected")
+    return {"sent": True}
+
+
+@app.delete("/api/telegram")
+def api_telegram_unlink(request: Request):
+    return {"unlinked": delete_telegram_link(get_user_id(request))}
 
 # Mount static files directory
 static_dir = os.path.join(os.path.dirname(__file__), "static")

@@ -51,6 +51,24 @@ def init_database() -> None:
 
             CREATE INDEX IF NOT EXISTS idx_price_history_user_game
                 ON price_history (user_id, appid, timestamp);
+
+            CREATE TABLE IF NOT EXISTS telegram_links (
+                user_id TEXT PRIMARY KEY,
+                chat_id TEXT NOT NULL,
+                username TEXT,
+                linked_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS telegram_link_codes (
+                code TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                expires_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS app_meta (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            );
             """
         )
 
@@ -204,6 +222,139 @@ def import_data(user_id: str, games: list[TrackedGame], history: list[PriceRecor
                 """,
                 (user_id, record.appid, record.price, record.original_price, record.discount, record.timestamp),
             )
+
+
+# --- Scheduled refresh helpers ---------------------------------------------
+
+def list_tracked_appids() -> list[int]:
+    with get_connection() as connection:
+        rows = connection.execute("SELECT DISTINCT appid FROM tracked_games").fetchall()
+    return [row["appid"] for row in rows]
+
+
+def list_trackers_for_appid(appid: int) -> list[dict[str, Any]]:
+    with get_connection() as connection:
+        rows = connection.execute(
+            "SELECT * FROM tracked_games WHERE appid = ?", (appid,)
+        ).fetchall()
+    return [row_to_game(row) for row in rows]
+
+
+def update_game_price(
+    user_id: str,
+    appid: int,
+    price: float | None,
+    original_price: float | None,
+    discount: int,
+    currency: str,
+) -> None:
+    with get_connection() as connection:
+        connection.execute(
+            """
+            UPDATE tracked_games
+               SET current_price = ?, original_price = ?, discount = ?, currency = ?
+             WHERE user_id = ? AND appid = ?
+            """,
+            (price, original_price, discount, currency, user_id, appid),
+        )
+
+
+def get_last_history(user_id: str, appid: int) -> dict[str, Any] | None:
+    with get_connection() as connection:
+        row = connection.execute(
+            """
+            SELECT * FROM price_history WHERE user_id = ? AND appid = ?
+            ORDER BY timestamp DESC LIMIT 1
+            """,
+            (user_id, appid),
+        ).fetchone()
+    return row_to_history(row) if row else None
+
+
+def get_meta(key: str) -> str | None:
+    with get_connection() as connection:
+        row = connection.execute("SELECT value FROM app_meta WHERE key = ?", (key,)).fetchone()
+    return row["value"] if row else None
+
+
+def set_meta(key: str, value: str) -> None:
+    with get_connection() as connection:
+        connection.execute(
+            "INSERT INTO app_meta (key, value) VALUES (?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (key, value),
+        )
+
+
+# --- Telegram ----------------------------------------------------------------
+
+def create_link_code(user_id: str, code: str, expires_at: str) -> None:
+    now = datetime.now(timezone.utc).isoformat()
+    with get_connection() as connection:
+        connection.execute(
+            "DELETE FROM telegram_link_codes WHERE user_id = ? OR expires_at < ?",
+            (user_id, now),
+        )
+        connection.execute(
+            "INSERT INTO telegram_link_codes (code, user_id, expires_at) VALUES (?, ?, ?)",
+            (code, user_id, expires_at),
+        )
+
+
+def consume_link_code(code: str) -> str | None:
+    """Return the user id for a valid code and delete it, or None."""
+    now = datetime.now(timezone.utc).isoformat()
+    with get_connection() as connection:
+        row = connection.execute(
+            "SELECT user_id, expires_at FROM telegram_link_codes WHERE code = ?", (code,)
+        ).fetchone()
+        if not row:
+            return None
+        connection.execute("DELETE FROM telegram_link_codes WHERE code = ?", (code,))
+    return row["user_id"] if row["expires_at"] >= now else None
+
+
+def set_telegram_link(user_id: str, chat_id: str, username: str | None) -> None:
+    with get_connection() as connection:
+        connection.execute(
+            """
+            INSERT INTO telegram_links (user_id, chat_id, username, linked_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(user_id) DO UPDATE SET
+                chat_id = excluded.chat_id,
+                username = excluded.username,
+                linked_at = excluded.linked_at
+            """,
+            (user_id, chat_id, username, datetime.now(timezone.utc).isoformat()),
+        )
+
+
+def get_telegram_link(user_id: str) -> dict[str, Any] | None:
+    with get_connection() as connection:
+        row = connection.execute(
+            "SELECT * FROM telegram_links WHERE user_id = ?", (user_id,)
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def list_users_for_chat(chat_id: str) -> list[str]:
+    with get_connection() as connection:
+        rows = connection.execute(
+            "SELECT user_id FROM telegram_links WHERE chat_id = ?", (chat_id,)
+        ).fetchall()
+    return [row["user_id"] for row in rows]
+
+
+def delete_telegram_link(user_id: str) -> bool:
+    with get_connection() as connection:
+        result = connection.execute("DELETE FROM telegram_links WHERE user_id = ?", (user_id,))
+    return result.rowcount > 0
+
+
+def delete_links_for_chat(chat_id: str) -> int:
+    with get_connection() as connection:
+        result = connection.execute("DELETE FROM telegram_links WHERE chat_id = ?", (chat_id,))
+    return result.rowcount
 
 
 init_database()

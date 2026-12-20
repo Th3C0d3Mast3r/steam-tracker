@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="128" height="128" role="img" aria-label="Steam Tracker: a price line stepping down below a target line">
+  <title>Steam Tracker</title>
+  <rect x="1.5" y="1.5" width="29" height="29" rx="7" fill="#F2F6F9"/>
+  <path d="M6.5 18H25.5" stroke="#DB3A34" stroke-width="1.6" stroke-linecap="round" stroke-dasharray="2.2 2.6"/>
+  <path d="M7 9H12.5V13.5H18V21H20.8" fill="none" stroke="#323031" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="23.2" cy="21" r="2.7" fill="#FFB52E"/>
+</svg>

@@ -7,6 +7,10 @@ APPDETAILS_URL = "https://store.steampowered.com/api/appdetails"
 
 HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko)"}
 
+
+class SteamRateLimited(Exception):
+    """Steam answered 429; back off before the next request."""
+
 def search_game(name, country="in", language="english", limit=10):
     params = {
         "term": name,
@@ -38,6 +42,8 @@ def get_game_details(appid: int, country="in"):
         timeout=20
     )
 
+    if response.status_code == 429:
+        raise SteamRateLimited()
     if response.status_code != 200:
         return None
 
