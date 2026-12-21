@@ -72,6 +72,21 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
+@app.middleware("http")
+async def revalidate_frontend_files(request: Request, call_next):
+    """Make browsers check for a newer page, CSS or JS before reusing a cached copy.
+
+    Without a Cache-Control header, browsers guess how long to keep static files,
+    so visitors kept seeing the old design for hours after a deploy. "no-cache"
+    still lets them reuse the file, but only after the server confirms it hasn't
+    changed (a small 304 response, using the ETag StaticFiles already sends).
+    """
+    response = await call_next(request)
+    if not request.url.path.startswith("/api/"):
+        response.headers.setdefault("Cache-Control", "no-cache")
+    return response
+
 @app.get("/api/health")
 def health_check():
     return {"status": "ok", "app": "Steam Tracker API", "version": __version__}
