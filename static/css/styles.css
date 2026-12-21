@@ -84,6 +84,8 @@
 }
 
 *, *::before, *::after { box-sizing: border-box; }
+/* Components set display (flex, inline-flex), which would otherwise beat the hidden attribute. */
+[hidden] { display: none !important; }
 * { margin: 0; }
 
 html { -webkit-text-size-adjust: 100%; }
